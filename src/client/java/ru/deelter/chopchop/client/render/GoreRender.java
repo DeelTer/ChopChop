@@ -153,15 +153,19 @@ public final class GoreRender {
 	 */
 	public static void stumps(net.minecraft.client.model.Model<?> model, PoseStack.Pose pose, int lightCoords, int overlayCoords) {
 		WoundState wounds = state;
-		if (wounds == null || !gore || !ownModel) return;
+		if (wounds == null || !gore) return;
 		light = lightCoords;
 		overlay = overlayCoords;
 		for (int i = 0; i < wounds.partCount(); i++) {
 			PartState partState = wounds.part(i);
-			if (!partState.severed() || GORED.get(i)) continue;
+			if (GORED.get(i) || (ownModel ? !partState.severed() : partState.pristine())) continue;
 			BodyPart part = partState.getPart();
 			var path = Bindings.path(model, part.getName());
 			if (path == null || path.isEmpty()) continue;
+			// a model of a resource pack (Fresh Animations) may keep a part with no cube of its own, its cubes in a
+			// part it added under it: that part's gore is drawn here, wounds and all, in the frame of the part
+			boolean empty = !ownModel && path.getLast().visible && ((ru.deelter.chopchop.mixin.client.ModelPartAccessor) (Object) path.getLast()).chopchop$cubes().isEmpty();
+			if (!ownModel && !empty) continue;
 			PoseStack stack = new PoseStack();
 			stack.last().set(pose);
 			for (ModelPart p : path) p.translateAndRotate(stack);
@@ -170,9 +174,10 @@ public final class GoreRender {
 					(b[5] - b[2]) / part.gz(), part.gx(), part.gy(), part.gz());
 			GORED.set(i);
 			// the inside of the cut only: the wounds of the skin of a model of its own are not known
-			inside(wounds, part, partState, grid, (x, y, z) -> y >= partState.getSeveredAt(), stack.last());
+			inside(wounds, part, partState, grid, ownModel ? (x, y, z) -> y >= partState.getSeveredAt() : partState::gone, stack.last());
 		}
 	}
+
 
 	public static boolean active() {
 		return state != null;
@@ -246,21 +251,22 @@ public final class GoreRender {
 	public static boolean compile(ModelPart.Cube cube, PoseStack.Pose pose, VertexConsumer builder, int lightCoords, int overlayCoords, int color) {
 		WoundState wounds = state;
 		if (wounds == null) return false;
-		Bindings.Binding binding = Bindings.of(cube);
-		if (binding == null) return false;
 		BodyProfile profile = wounds.getProfile();
+		Bindings.Binding binding = Bindings.resolve(cube, profile);
+		if (binding == null) return false;
 		BodyPart part = profile.forModelPart(binding.name());
 		if (part == null) return false;
 		PartState partState = wounds.part(part.getIndex());
 		if (partState.pristine()) return false;
-		boolean isOverlay = !binding.name().equals(part.getName());
+		// a cube of a part a resource pack added under this one is skin only, its gore comes with the part's own
+		boolean isOverlay = !binding.name().equals(part.getName()) || binding.inherited();
 
 		// armour shows the wounds under it as holes (nothing inside of it), unless the player wants it whole
 		boolean severedOnly = role == Role.ARMOR && !ClientConfig.get().isWoundsThroughArmor() || far;
 		if (severedOnly && !partState.severed()) return false;
 		VoxelMask mask = severedOnly ? (x, y, z) -> y >= partState.getSeveredAt() : partState::gone;
 		VoxelMesher.Grid grid = VoxelMesher.Grid.of(cube, binding, part);
-		VoxelMesher.skin(cube, grid, mask, pose, Sink.of(builder, color, lightCoords, overlayCoords));
+		VoxelMesher.skin(cube, grid, mask, pose, Sink.of(builder, color, lightCoords, overlayCoords), binding.toAncestor());
 
 		if (gore && !isOverlay && binding.first()) {
 			light = lightCoords;

@@ -210,6 +210,18 @@ public final class Debris {
 					Bindings.Binding binding = Bindings.of(cube);
 					if (binding != null) pieces.add(new Piece(cube, binding, world));
 				}
+				// parts a resource pack added under it go with it: the head of Fresh Animations is one of them
+				for (List<ModelPart> below : Bindings.unknownBelow(path.getLast(), state.getProfile())) {
+					if (!below.getLast().visible) continue;
+					PoseStack sub = new PoseStack();
+					sub.last().set(stack.last());
+					for (ModelPart p : below) p.translateAndRotate(sub);
+					Matrix4f subWorld = new Matrix4f().translation((float) camera[0], (float) camera[1], (float) camera[2]).mul(sub.last().pose());
+					for (ModelPart.Cube cube : ((ModelPartAccessor) (Object) below.getLast()).chopchop$cubes()) {
+						Bindings.Binding inherited = Bindings.resolve(cube, state.getProfile());
+						if (inherited != null) pieces.add(new Piece(cube, inherited, subWorld));
+					}
+				}
 			}
 			if (pieces.isEmpty()) continue;
 			Piece first = pieces.getFirst();
@@ -422,7 +434,8 @@ public final class Debris {
 				int light = c.light;
 				var collector = context.submitNodeCollector();
 				collector.submitCustomGeometry(stack, skin,
-						(pose, consumer) -> VoxelMesher.skin(piece.cube(), grid, c.mask, pose, Sink.of(consumer, color, light, OverlayTexture.NO_OVERLAY)));
+						(pose, consumer) -> VoxelMesher.skin(piece.cube(), grid, c.mask, pose, Sink.of(consumer, color, light, OverlayTexture.NO_OVERLAY),
+								piece.binding().toAncestor()));
 				if (piece == c.pieces.getFirst()) {
 					String material = c.part.getMaterial();
 					boolean meat = Material.bleeds(material);

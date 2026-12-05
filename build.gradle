@@ -183,6 +183,18 @@ if (project.hasProperty("paperPort")) {
     }
 }
 
+// gradlew runClientGameTest -Pemf=<pack.zip>: the client tests with Entity Model Features and a pack of its models
+// (Fresh Animations) turned on
+if (project.hasProperty("emf")) {
+    dependencies {
+        clientRuntimeOnly "maven.modrinth:entity-model-features:3.3.12-fabric-26.2"
+        clientRuntimeOnly "maven.modrinth:entitytexturefeatures:7.2.6-fabric-26.2"
+    }
+    loom.runs.matching { it.name == "clientGameTest" }.configureEach {
+        vmArg "-Dchopchop.resourcePack=${file(project.emf).absolutePath}"
+    }
+}
+
 // gradlew build with no -Pmc builds for every version: this one here, the others one after the other
 if (!gradle.startParameter.projectProperties.containsKey('mc')) {
     tasks.named('build') {

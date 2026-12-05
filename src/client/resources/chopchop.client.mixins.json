@@ -11,6 +11,7 @@
 		"CorpseAttackMixin",
 		"CubeMixin",
 		"DeathScreenAccessor",
+		"EmfCubeMixin",
 		"EntityPickMixin",
 		"EntityRenderDispatcherMixin",
 		"EntityRenderStateMixin",

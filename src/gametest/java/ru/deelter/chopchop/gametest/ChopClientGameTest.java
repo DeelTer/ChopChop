@@ -42,6 +42,8 @@ public class ChopClientGameTest implements FabricClientGameTest {
 		// the run against Paper has a test of its own
 		if (System.getProperty("chopchop.paperPort") != null) return;
 		writeRules();
+		String pack = System.getProperty("chopchop.resourcePack");
+		if (pack != null) usePack(context, pack);
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getServer().runCommand("difficulty easy");
 			world.getServer().runCommand("gamemode survival @a");
@@ -159,6 +161,7 @@ public class ChopClientGameTest implements FabricClientGameTest {
 			killCamSkippedUnderThreat(context, world, base);
 			killCam(context, world, base);
 			fatalities(context, world, base);
+			if (pack != null) packScene(context, world, base);
 			regrowth(context, world, base);
 			tnt(context, world, base);
 			blownUp(context, world, base);
@@ -452,6 +455,68 @@ public class ChopClientGameTest implements FabricClientGameTest {
 		if (!limping) throw new AssertionError("No limp without a leg");
 		if (after[0] || after[1]) throw new AssertionError("Regeneration did not give the leg back");
 		if (!clientWhole) throw new AssertionError("The client still sees the leg gone");
+	}
+
+	/**
+	 * A resource pack of entity models (Fresh Animations under Entity Model Features) is turned on before the world.
+	 */
+	private static void usePack(ClientGameTestContext context, String zip) {
+		context.runOnClient(client -> {
+			try {
+				java.nio.file.Path dir = client.getResourcePackDirectory();
+				java.nio.file.Files.createDirectories(dir);
+				java.nio.file.Path to = dir.resolve(java.nio.file.Path.of(zip).getFileName());
+				java.nio.file.Files.copy(java.nio.file.Path.of(zip), to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			} catch (java.io.IOException e) {
+				throw new java.io.UncheckedIOException(e);
+			}
+			var repository = client.getResourcePackRepository();
+			repository.reload();
+			String id = "file/" + java.nio.file.Path.of(zip).getFileName();
+			List<String> selected = new ArrayList<>(repository.getSelectedIds());
+			selected.add(id);
+			repository.setSelected(selected);
+			System.out.println("[ChopChop gametest] pack " + id + " selected=" + repository.getSelectedIds().contains(id));
+			client.reloadResourcePacks();
+		});
+		context.waitTicks(100);
+	}
+
+	/**
+	 * Zombies of the pack's models: one wounded, one without a head, one without an arm.
+	 */
+	private static void packScene(ClientGameTestContext context, TestSingleplayerContext world, Vec3 base) {
+		int[] ids = world.getServer().computeOnServer(server -> {
+			ServerPlayer player = player(server);
+			player.teleportTo(player.level(), base.x + 61.5, base.y, base.z - 3.5, java.util.Set.of(), 0, 5, true);
+			ServerLevel level = player.level();
+			return new int[]{spawn(level, EntityTypes.ZOMBIE, base.add(60, 0, 1)), spawn(level, EntityTypes.ZOMBIE, base.add(61.5, 0, 1)),
+					spawn(level, EntityTypes.ZOMBIE, base.add(63, 0, 1))};
+		});
+		context.waitTicks(10);
+		world.getServer().runOnServer(server -> {
+			ServerPlayer player = player(server);
+			LivingEntity a = (LivingEntity) player.level().getEntity(ids[0]);
+			LivingEntity b = (LivingEntity) player.level().getEntity(ids[1]);
+			LivingEntity c = (LivingEntity) player.level().getEntity(ids[2]);
+			var api = ru.deelter.chopchop.api.ChopChopApi.class;
+			var spot = ru.deelter.chopchop.api.ChopChopApi.locate(a, a.getEyePosition().add(0, 0, -2), new Vec3(0, 0, 1), 4, true);
+			if (spot != null) ru.deelter.chopchop.api.ChopChopApi.wound(a, spot, ru.deelter.chopchop.api.ChopChopApi.WoundShape.hole(1.5, 3), null);
+			var body = ru.deelter.chopchop.api.ChopChopApi.locate(a, a.position().add(0, 1.1, -2), new Vec3(0, 0, 1), 4, true);
+			if (body != null) ru.deelter.chopchop.api.ChopChopApi.wound(a, body, ru.deelter.chopchop.api.ChopChopApi.WoundShape.hole(1.5, 3), null);
+			ru.deelter.chopchop.api.ChopChopApi.sever(b, "head", 0, null, false);
+			ru.deelter.chopchop.api.ChopChopApi.sever(c, "right_arm", 0.4, null, false);
+			((net.minecraft.world.entity.Mob) b).setNoAi(true);
+		});
+		context.waitTicks(4);
+		context.takeScreenshot("chopchop-pack-cut");
+		context.waitTicks(30);
+		context.takeScreenshot("chopchop-pack-after");
+		// close up: the arm cut at 0.4 and the wounded head
+		world.getServer().runOnServer(server -> player(server).teleportTo(player(server).level(), base.x + 62.3, base.y, base.z - 0.6,
+				java.util.Set.of(), 0, 10, true));
+		context.waitTicks(10);
+		context.takeScreenshot("chopchop-pack-close");
 	}
 
 	/**

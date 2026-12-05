@@ -61,7 +61,16 @@ public final class VoxelMesher {
 	 * The skin of a cube with holes where {@code mask} says.
 	 */
 	public static void skin(ModelPart.Cube cube, Grid grid, VoxelMask mask, PoseStack.Pose pose, Sink sink) {
+		skin(cube, grid, mask, pose, sink, null);
+	}
+
+	/**
+	 * @param toGrid from the cube's own part to the part of the grid, pixels, for a cube of a part a resource pack
+	 *               added under it; null when the cube is in the part of the grid
+	 */
+	public static void skin(ModelPart.Cube cube, Grid grid, VoxelMask mask, PoseStack.Pose pose, Sink sink, Matrix4f toGrid) {
 		Matrix4f matrix = pose.pose();
+		Vector3f g = new Vector3f();
 		Vector3f normal = new Vector3f();
 		Vector3f p = new Vector3f();
 		for (ModelPart.Polygon polygon : cube.polygons) {
@@ -81,6 +90,12 @@ public final class VoxelMesher {
 					float cx = v[0].x() + ax * cs + bx * ct + inX;
 					float cy = v[0].y() + ay * cs + by * ct + inY;
 					float cz = v[0].z() + az * cs + bz * ct + inZ;
+					if (toGrid != null) {
+						toGrid.transformPosition(cx, cy, cz, g);
+						cx = g.x;
+						cy = g.y;
+						cz = g.z;
+					}
 					if (mask.gone(grid.cell(cx, grid.ox, grid.sx, grid.gx), grid.cell(cy, grid.oy, grid.sy, grid.gy),
 							grid.cell(cz, grid.oz, grid.sz, grid.gz))) continue;
 					for (int k = 0; k < 4; k++) {
