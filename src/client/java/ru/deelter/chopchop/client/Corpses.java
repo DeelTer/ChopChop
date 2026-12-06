@@ -71,6 +71,10 @@ public final class Corpses {
 		float angle, lastAngle, speed;
 		boolean landed;
 		/**
+		 * times it looked for another way to fall, found blocked early: the blow moved it after the way was picked
+		 */
+		int repicks;
+		/**
 		 * the server removed the entity, only this client keeps it
 		 */
 		boolean held;
@@ -379,10 +383,19 @@ public final class Corpses {
 				// a stick falling over its foot: the further it leans, the faster it goes
 				body.speed += 0.035F * (float) Math.sin(body.angle + 0.2F);
 				float next = Math.min(RIGHT_ANGLE, body.angle + body.speed);
-				if (body.speed > 0 && !clear(level, entity.position().add(body.offset[1]), body, next)) {
-					// a wall or a step in the way: it leans against it and stays so
-					body.speed = 0;
-					body.landed = true;
+				Vec3 feet = entity.position().add(body.offset[1]);
+				if (body.speed > 0 && !clear(level, feet, body, next)) {
+					float dx = body.dx, dz = body.dz;
+					if (body.angle < 0.7F && body.repicks++ < 3) pickWay(level, feet, body);
+					if ((body.dx != dx || body.dz != dz) && clear(level, feet, body, next)) {
+						// the knock of the death carried it on since the way was picked: it turns while still nearly
+						// upright and falls where there is room
+						body.angle = Math.max(0, next);
+					} else {
+						// a wall or a step in the way: it leans against it and stays so
+						body.speed = 0;
+						body.landed = true;
+					}
 				} else {
 					body.angle = Math.max(0, next);
 				}

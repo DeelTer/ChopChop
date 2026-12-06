@@ -53,7 +53,7 @@ public abstract class LivingEntityRendererMixin {
 		float cos = (float) Math.cos(turn), sin = (float) Math.sin(turn);
 		float lx = body.dx() * cos - body.dz() * sin;
 		float lz = body.dx() * sin + body.dz() * cos;
-		float[] corpse = new float[6 + Corpses.JOINTS];
+		float[] corpse = new float[7 + Corpses.JOINTS];
 		corpse[0] = lx;
 		corpse[1] = lz;
 		corpse[2] = body.angle(partialTicks);
@@ -62,6 +62,15 @@ public abstract class LivingEntityRendererMixin {
 		corpse[5] = body.width();
 		// the limp joints, for the model (Corpse.pose)
 		for (int i = 0; i < Corpses.JOINTS; i++) corpse[6 + i] = body.joint(i, partialTicks);
+		// a body with no legs left stands on its hips, not in the air where its feet were
+		if (wounds != null && wounds.legless()) {
+			float hips = 0;
+			for (int i = 0; i < wounds.partCount(); i++) {
+				var part = wounds.getProfile().part(i);
+				if (part.isLeg()) hips = Math.max(hips, 24 - part.getPivot()[1]);
+			}
+			corpse[6 + Corpses.JOINTS] = hips / 16F * state.scale;
+		}
 		((ChopRenderState) state).chopchop$setCorpse(corpse);
 	}
 
@@ -93,6 +102,9 @@ public abstract class LivingEntityRendererMixin {
 	private static void chopchop$lie(PoseStack poseStack, float[] corpse) {
 		float lx = corpse[0], lz = corpse[1], angle = corpse[2], roll = corpse[3], sink = corpse[4], width = corpse[5];
 		float lying = (float) Math.sin(angle);
+		// no legs: down by their length as it stands, so it tips over its hips on the ground
+		float hips = corpse.length > 6 + Corpses.JOINTS ? corpse[6 + Corpses.JOINTS] : 0;
+		poseStack.translate(0, -hips * (float) Math.cos(angle), 0);
 		// half the thickness of the thickest part (a head is half the width of the body standing)
 		poseStack.translate(0, lying * width * 0.42F - sink * 0.45F, 0);
 		// about up x fall: the top goes the way of the fall

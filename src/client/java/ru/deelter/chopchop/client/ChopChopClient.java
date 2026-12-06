@@ -38,6 +38,7 @@ public final class ChopChopClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		ClientConfig.load();
 		BoneMesh.load();
+		ru.deelter.chopchop.client.compat.EmfCompat.init();
 
 		ClientPlayNetworking.registerGlobalReceiver(ChopPayload.TYPE, (payload, context) -> receive(payload.data()));
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {

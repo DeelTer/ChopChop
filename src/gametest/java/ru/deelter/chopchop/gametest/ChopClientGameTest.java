@@ -163,6 +163,7 @@ public class ChopClientGameTest implements FabricClientGameTest {
 			fatalities(context, world, base);
 			if (pack != null) packScene(context, world, base);
 			headsFall(context, world, base);
+			corpsesLie(context, world, base);
 			regrowth(context, world, base);
 			tnt(context, world, base);
 			blownUp(context, world, base);
@@ -518,6 +519,52 @@ public class ChopClientGameTest implements FabricClientGameTest {
 				java.util.Set.of(), 0, 10, true));
 		context.waitTicks(10);
 		context.takeScreenshot("chopchop-pack-close");
+	}
+
+	/**
+	 * Dead bodies lie on the ground, still: one without legs, one against a wall, one whole, and severed pieces on
+	 * steps.
+	 */
+	private static void corpsesLie(ClientGameTestContext context, TestSingleplayerContext world, Vec3 base) {
+		Vec3 at = base.add(90, 0, 0);
+		int[] ids = world.getServer().computeOnServer(server -> {
+			ServerPlayer player = player(server);
+			ServerLevel level = player.level();
+			player.teleportTo(level, at.x + 2, at.y + 1, at.z - 4, java.util.Set.of(), 0, 15, true);
+			for (int y = 0; y < 2; y++) level.setBlockAndUpdate(net.minecraft.core.BlockPos.containing(at.add(2, y, 2)), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+			for (int x = -1; x < 6; x++) level.setBlockAndUpdate(net.minecraft.core.BlockPos.containing(at.add(x, 0, 4)),
+					net.minecraft.world.level.block.Blocks.OAK_STAIRS.defaultBlockState());
+			return new int[]{spawn(level, EntityTypes.ZOMBIE, at.add(0, 0, 1)), spawn(level, EntityTypes.ZOMBIE, at.add(2, 0, 1.2)),
+					spawn(level, EntityTypes.ZOMBIE, at.add(4, 0, 1))};
+		});
+		context.waitTicks(10);
+		world.getServer().runOnServer(server -> {
+			ServerPlayer player = player(server);
+			var api = ru.deelter.chopchop.api.ChopChopApi.class;
+			LivingEntity legless = (LivingEntity) player.level().getEntity(ids[0]);
+			ru.deelter.chopchop.api.ChopChopApi.sever(legless, "right_leg", 0, null, false);
+			ru.deelter.chopchop.api.ChopChopApi.sever(legless, "left_leg", 0, null, false);
+			LivingEntity whole = (LivingEntity) player.level().getEntity(ids[2]);
+			ru.deelter.chopchop.api.ChopChopApi.sever(whole, "right_arm", 0.3, null, false);
+			for (int id : ids) {
+				if (player.level().getEntity(id) instanceof LivingEntity e) {
+					ru.deelter.chopchop.version.Entities.clearInvulnerability(e);
+					e.hurtServer(player.level(), player.damageSources().playerAttack(player), 1000);
+				}
+			}
+		});
+		context.waitTicks(60);
+		context.takeScreenshot("chopchop-corpses-lie");
+		context.waitTicks(7);
+		context.takeScreenshot("chopchop-corpses-still");
+		world.getServer().runOnServer(server -> player(server).teleportTo(player(server).level(), at.x + 2, at.y + 1.5, at.z + 7,
+				java.util.Set.of(), 180, 20, true));
+		context.waitTicks(5);
+		context.takeScreenshot("chopchop-corpses-back");
+		world.getServer().runOnServer(server -> player(server).teleportTo(player(server).level(), at.x + 2, at.y + 5, at.z + 1.5,
+				java.util.Set.of(), 0, 90, true));
+		context.waitTicks(5);
+		context.takeScreenshot("chopchop-corpses-side");
 	}
 
 	/**

@@ -233,6 +233,19 @@ public final class Debris {
 					(grid.ox() + grid.sx() * (split ? column / 2F : grid.gx() / 2F)) / 16F,
 					(grid.oy() + grid.sy() * (split ? grid.gy() / 2F : (cut + grid.gy()) / 2F)) / 16F,
 					(grid.oz() + grid.sz() * grid.gz() / 2F) / 16F));
+			// a resource pack may animate parts of its own under this one (Fresh Animations' legs swing in theirs): the
+			// cubes are not where the part's box is, so the piece turns about where its cubes really are
+			Vector3f box = frame.transformPosition(new Vector3f((grid.ox() + grid.sx() * grid.gx() / 2F) / 16F,
+					(grid.oy() + grid.sy() * grid.gy() / 2F) / 16F, (grid.oz() + grid.sz() * grid.gz() / 2F) / 16F));
+			Vector3f real = new Vector3f();
+			int own = 0;
+			for (Piece piece : pieces) {
+				if (!piece.binding().name().equals(part.getName())) continue;
+				ModelPart.Cube c = piece.cube();
+				real.add(piece.world().transformPosition(new Vector3f((c.minX + c.maxX) / 32F, (c.minY + c.maxY) / 32F, (c.minZ + c.maxZ) / 32F)));
+				own++;
+			}
+			if (own > 0) center.add(real.div(own).sub(box));
 			float size = frame.getScale(new Vector3f()).x * Math.max(grid.sx() * grid.gx(), grid.sz() * grid.gz()) / 16F;
 			// the oldest piece goes first, never a head with a camera in it
 			if (CHUNKS.size() >= ClientConfig.get().getMaxDebris()) {
@@ -306,7 +319,7 @@ public final class Debris {
 			// then twice a second
 			if (c.resting && (c.age < ACTIVE_TICKS || c.age % 10 == 0)) {
 				BlockPos under = BlockPos.containing(at.x, at.y - rest - 0.05, at.z);
-				if (level.getBlockState(under).getCollisionShape(level, under).isEmpty()) {
+				if (Double.isNaN(topAt(level, under, at.x, at.z))) {
 					c.resting = false;
 					c.velocity.set(0, 0, 0);
 				}
@@ -317,7 +330,8 @@ public final class Debris {
 				c.velocity.mul(0.98F);
 				Vec3 next = at.add(c.velocity.x, c.velocity.y, c.velocity.z);
 				BlockPos below = BlockPos.containing(next.x, next.y - rest, next.z);
-				boolean ground = !level.getBlockState(below).getCollisionShape(level, below).isEmpty();
+				double top = topAt(level, below, next.x, next.z);
+				boolean ground = !Double.isNaN(top) && next.y - rest <= top + 1e-3;
 				if (ground && c.velocity.y < 0) {
 					boolean bounce = c.velocity.y < -0.12F;
 					c.velocity.y = bounce ? -c.velocity.y * (c.head ? 0.5F : 0.3F) : 0;
@@ -326,7 +340,6 @@ public final class Debris {
 					c.spin *= 0.5F;
 					if (bounce && c.head) Effects.bounce(at, c.bounces++);
 					// sit on the top of the block below, not in it
-					double top = below.getY() + level.getBlockState(below).getCollisionShape(level, below).max(net.minecraft.core.Direction.Axis.Y);
 					if (!bounce) c.offset.y = (float) (top + rest - c.pivot.y);
 					if (c.velocity.y == 0 && c.velocity.lengthSquared() < 1e-4) c.resting = true;
 				}
@@ -342,6 +355,22 @@ public final class Debris {
 			BlockPos pos = BlockPos.containing(at.x, at.y + 0.1, at.z);
 			c.light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, pos), level.getBrightness(LightLayer.SKY, pos));
 		}
+	}
+
+	/**
+	 * The top of the block at this place right under a point, world y: a step of stairs or a slab is only there over
+	 * its own half. NaN when nothing of the block is under the point.
+	 */
+	private static double topAt(net.minecraft.client.multiplayer.ClientLevel level, BlockPos pos, double x, double z) {
+		var shape = level.getBlockState(pos).getCollisionShape(level, pos);
+		if (shape.isEmpty()) return Double.NaN;
+		double lx = x - pos.getX(), lz = z - pos.getZ();
+		double top = Double.NaN;
+		for (var box : shape.toAabbs()) {
+			if (lx < box.minX - 1e-3 || lx > box.maxX + 1e-3 || lz < box.minZ - 1e-3 || lz > box.maxZ + 1e-3) continue;
+			if (Double.isNaN(top) || box.maxY > top) top = box.maxY;
+		}
+		return Double.isNaN(top) ? top : pos.getY() + top;
 	}
 
 	/**
