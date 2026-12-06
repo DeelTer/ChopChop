@@ -1,265 +1,282 @@
 # ChopChop
 
-Мультяшное воксельное расчленение для Minecraft Java **26.2 / 26.3** (Fabric). Удары вырывают из тела маленькие
-кусочки, под кожей видно мясо, мечи и топоры отсекают конечности, из обрубков торчат смешные кости, отрубленное
-падает на землю. Раны решает сервер, все клиенты рядом видят одно и то же.
+Cartoon voxel dismemberment for Minecraft Java **26.2 / 26.3** (Fabric). Hits tear small chunks out of the body,
+meat shows under the skin, swords and axes cut off limbs, funny bones stick out of the stumps, and severed parts
+fall to the ground. The server decides the wounds, so every client nearby sees the same thing.
 
-По умолчанию режим **только визуальный**: геймплей не меняется.
+By default the mode is **visual only**: gameplay does not change.
 
-## Варианты запуска
+## Ways to run
 
-| Сервер                         | Клиент              | Что нужно                                                      |
+| Server                         | Client              | What you need                                                  |
 |--------------------------------|---------------------|----------------------------------------------------------------|
-| Fabric (выделенный)            | Fabric + ChopChop   | `chopchop-<версия>.jar` в `mods` сервера и клиентов            |
-| Paper                          | Fabric + ChopChop   | `chopchop-paper-<версия>.jar` в `plugins` сервера              |
-| Одиночная игра / LAN           | Fabric + ChopChop   | только мод: встроенный сервер работает как Fabric-сервер       |
+| Fabric (dedicated)             | Fabric + ChopChop   | `chopchop-<version>.jar` in `mods` of the server and clients   |
+| Paper                          | Fabric + ChopChop   | `chopchop-paper-<version>.jar` in `plugins` of the server      |
+| Singleplayer / LAN             | Fabric + ChopChop   | the mod only: the integrated server works as a Fabric server   |
 
-Fabric-сервер и Paper-плагин — два бэкенда одного протокола. Правила ран, профили тел и протокол — общий код
-`src/shared`, он компилируется и в мод, и в плагин.
+The Fabric server and the Paper plugin are two backends of the same protocol. Wound rules, body profiles and the
+protocol are shared code in `src/shared`, compiled into both the mod and the plugin.
 
-Клиенты без мода на таком сервере играют как обычно и ничего не видят. Клиент с модом на сервере без ChopChop
-ничего не рисует.
+Clients without the mod play on such a server as usual and see nothing. A client with the mod on a server without
+ChopChop draws nothing.
 
-Сборка: `gradlew buildAll` → `build/libs/` (мод для 26.2 и 26.3 и плагин).
-Проверки: `gradlew test` (ядро), `gradlew runClientGameTest` (игра целиком, скриншоты в
-`build/run/clientGameTest/screenshots`).
-Против живого Paper: запустить Paper с плагином так, чтобы консоль читалась из файла
-(`tail -f cmd.txt | java -jar paper.jar nogui`), затем
-`gradlew runClientGameTest -PpaperPort=<порт> -PpaperConsole=<путь к cmd.txt>` — клиент подключается, удары
-наносятся `/damage ... by @p`, проверяются раны зомби, отсечение и раны игрока.
+Build: `gradlew buildAll` → `build/libs/` (the mod for 26.2 and 26.3, and the plugin).
+Checks: `gradlew test` (core), `gradlew runClientGameTest` (the whole game, screenshots in
+`build/run/clientGameTest/screenshots`). `gradlew runClientGameTest -Pemf=<pack.zip>` runs it with Entity Model
+Features, Entity Texture Features and the given resource pack (e.g. Fresh Animations).
+Against a live Paper: run Paper with the plugin so that the console is read from a file
+(`tail -f cmd.txt | java -jar paper.jar nogui`), then
+`gradlew runClientGameTest -PpaperPort=<port> -PpaperConsole=<path to cmd.txt>` — the client connects, hits are
+dealt with `/damage ... by @p`, and zombie wounds, severing and player wounds are checked.
 
-## Зависимости
+## Dependencies
 
-| | обязательно | опционально |
+| | required | optional |
 |---|---|---|
 | Fabric Loader, Fabric API | ✔ | |
-| Cloth Config (+ Mod Menu) | | экран настроек; без него — файл `config/chopchop-client.json` |
-| ModelInteractions | | совместим: раны следуют за частями, которые он тянет; отрубленное целиком (голову, руку от плеча) схватить нельзя |
+| Cloth Config (+ Mod Menu) | | settings screen; without it, the file `config/chopchop-client.json` |
+| ModelInteractions | | compatible: wounds follow the parts it pulls; a part severed whole (head, arm from the shoulder) can't be grabbed |
+| Entity Model Features (+ Fresh Animations and other EMF packs) | | compatible: wounds, cuts and severed parts follow the pack's models |
 
-Paper-плагин собран против Paper API 1.21.4 (как плагин VRCamera), работает на Paper той же версии Minecraft,
-что и клиенты.
+The Paper plugin is built against Paper API 1.21.4 (like the VRCamera plugin) and runs on Paper of the same
+Minecraft version as the clients.
 
-## Как это устроено
+## How it works
 
-### Сервер решает, клиент рисует
+### The server decides, the client draws
 
-1. Сервер видит урон, который игра **реально нанесла**: Fabric — миксин на `LivingEntity.hurtServer`
-   (вернул `true` и здоровье/поглощение уменьшилось после брони); Paper — `EntityDamageEvent` на `MONITOR` без
-   отменённых, а применение — на следующем тике, если цель действительно потеряла здоровье. Щит, неуязвимость,
-   отмена другим плагином, броня «в ноль» — ран нет.
-2. Точка попадания ищется на позе покоя профиля (см. ниже), правила (`WoundEngine`) вырезают воксели и, может
-   быть, отсекают сегмент.
-3. Всем, кто видит сущность (и ей самой, если это игрок), уходит `S_EVENT` (частицы и звук) и `S_STATE` (всё
-   состояние сущности целиком). Состояние заменяет прежнее, поэтому рассинхрон не копится.
-4. Начало слежения (`EntityTrackingEvents` / `PlayerTrackEntityEvent`), вход, смена мира, респавн — состояние
-   переотправляется. Как в VRCamera: один plugin channel `chopchop:sync`, байты без обёртки, `C_HELLO` с версией.
+1. The server sees the damage the game **actually dealt**: Fabric — a mixin on `LivingEntity.hurtServer`
+   (returned `true` and health/absorption dropped after armor); Paper — `EntityDamageEvent` at `MONITOR` ignoring
+   cancelled, applied on the next tick if the target really lost health. Shield, invulnerability, cancellation by
+   another plugin, armor absorbing everything — no wounds.
+2. The hit point is searched on the profile's rest pose (see below); the rules (`WoundEngine`) carve out voxels and
+   maybe sever a segment.
+3. Everyone who sees the entity (and the entity itself, if it is a player) gets `S_EVENT` (particles and sound) and
+   `S_STATE` (the entity's whole state). The state replaces the previous one, so desync never accumulates.
+4. Start of tracking (`EntityTrackingEvents` / `PlayerTrackEntityEvent`), join, world change, respawn — the state is
+   sent again. As in VRCamera: one plugin channel `chopchop:sync`, raw bytes without a wrapper, `C_HELLO` with the
+   version.
 
-### Профили тел (`src/shared/resources/chopchop/profiles`)
+### Body profiles (`src/shared/resources/chopchop/profiles`)
 
-Данные, а не код: части (имя части модели, родитель, pivot и поворот покоя, бокс, сетка вокселей), оверлеи
-(рукава, куртка, шапка), рука (`hand`), сегменты отсечения (`cut` — строка вокселей, `durability`), материал
-(`meat` / `bone`), размер кости в обрубке. Встроены: `cow` (корова, грибная корова), `sheep`, `creeper`, `enderman`, `iron_golem` (внутри металл, без крови), `villager` (житель, странствующий торговец; руки скрещены — одна часть, не отрубается), `witch`, `illager` (разбойник, поборник, вызыватель, иллюзионист; отдельные руки), `zombie_villager`, `spider` (паук, пещерный паук; восемь ног отрубаются целиком), `chicken`, `wolf`, `cat` (кошка, оцелот), `fox`, только раны без конечностей — `slime`, `ghast`, `blaze` (отлетает голова; у этих трёх нет трупа — слизень делится, гаст и ифрит летают, `corpse: false` в профиле), `horse` (лошадь, осёл, мул, зомби-лошадь; `skeleton_horse` — кость), `player`, `zombie` (руки вытянуты вперёд, как рисует игра),
-`humanoid` (пиглины), `skeleton` (скелет, зимогор, болотник, визер-скелет; кость внутри, без крови), `pig` (четвероногий, повёрнутое тело).
+Data, not code: parts (model part name, parent, rest pivot and rotation, box, voxel grid), overlays (sleeves,
+jacket, hat), the hand (`hand`), sever segments (`cut` — a voxel row, `durability`), material (`meat` / `bone`),
+the size of the bone in the stump. Built in: `cow` (cow, mooshroom), `sheep`, `creeper`, `enderman`, `iron_golem` (metal inside, no blood), `villager` (villager, wandering trader; crossed arms are one part and can't be severed), `witch`, `illager` (pillager, vindicator, evoker, illusioner; separate arms), `zombie_villager`, `spider` (spider, cave spider; all eight legs are severed whole), `chicken`, `wolf`, `cat` (cat, ocelot), `fox`, wounds only without limbs — `slime`, `ghast`, `blaze` (the head flies off; these three have no corpse — the slime splits, the ghast and blaze fly, `corpse: false` in the profile), `horse` (horse, donkey, mule, zombie horse; `skeleton_horse` — bone), `player`, `zombie` (arms stretched forward, as the game draws them),
+`humanoid` (piglins), `skeleton` (skeleton, stray, bogged, wither skeleton; bone inside, no blood), `pig` (quadruped, rotated body).
 
-Голова профиля — часть `head`, или та, что названа в поле `head` (у волка кубы головы лежат глубже, в `real_head`). Части без кубов, которые только держат другие, — `woundable: false`.
+The profile's head is the `head` part, or the one named in the `head` field (the wolf's head cubes lie deeper, in `real_head`). Parts without cubes that only hold others are `woundable: false`.
 
-Сущность без профиля не получает ран вовсе — никакого «универсального гуманоида». Сервер может переназначить или
-выключить тип: `entityProfiles` в `config/chopchop-server.json` / `entity-profiles` в `config.yml`.
+An entity without a profile gets no wounds at all — there is no "universal humanoid". The server can reassign or
+disable a type: `entityProfiles` in `config/chopchop-server.json` / `entity-profiles` in `config.yml`.
 
-### Рендер: кожа действительно исчезает
+### Rendering: the skin really disappears
 
-Миксин на `ModelPart.Cube.compile`: куб повреждённой части рисуется заново — каждая грань нарезается по клетке на
-тексель, клетка над пропавшим вокселем **не рисуется**. Стенки и дно раны — грани мяса между целыми и
-пропавшими вокселями, срез обрубка получается так же. Всё в пространстве части, поэтому раны едут вместе с
-анимацией (ходьба, удар, плавание, присед). Мясо и кости — свои текстуры, они собираются и пишутся в свои буферы
-в том же проходе `ModelFeatureRenderer`.
+A mixin on `ModelPart.Cube.compile`: the cube of a wounded part is drawn anew — every face is sliced into one cell
+per texel, and a cell over a missing voxel **is not drawn**. The walls and floor of a wound are meat faces between
+intact and missing voxels; the cut face of a stump is made the same way. Everything is in the part's space, so
+wounds move with the animation (walking, attacking, swimming, crouching). Meat and bones have their own textures;
+they are collected and written into their own buffers in the same `ModelFeatureRenderer` pass.
 
-| Что | Как |
+| What | How |
 |---|---|
-| Оверлеи (рукава, куртка, шапка, внешний слой утопленника) | те же дыры, без мяса |
-| Броня | исчезает только отрубленное, порез кожи броню не дырявит |
-| Предмет в отрубленной руке | не рисуется (3-е лицо — `ItemInHandLayer`, 1-е — рука целиком) |
-| Тонкие руки (slim) | сетка накладывается на свой куб части, нормированно |
-| Детёныши, `scale` | нормированно на куб; сервер учитывает `getScale()` |
-| Невидимые | тела нет — ран нет; полупрозрачные (зритель) — дыры без мяса |
-| Свечение (контур) | контур с дырами, мясо в контур не идёт |
-| Руки от 1-го лица | раны и мясо видны; отрубленная рука не рисуется |
-| Отрубленное | копия сегмента на момент удара (кожа, прежние раны, срез, кость), падает и исчезает через N секунд, только у клиента |
+| Overlays (sleeves, jacket, hat, the drowned's outer layer) | the same holes, no meat |
+| Armor | only what is severed disappears; a skin cut doesn't hole the armor |
+| Item in a severed hand | not drawn (3rd person — `ItemInHandLayer`, 1st — the whole arm) |
+| Slim arms | the grid is laid over the part's own cube, normalized |
+| Babies, `scale` | normalized to the cube; the server accounts for `getScale()` |
+| Invisible | no body — no wounds; translucent (spectator) — holes without meat |
+| Glowing (outline) | outline with holes, meat doesn't go into the outline |
+| First-person arms | wounds and meat are visible; a severed arm is not drawn |
+| Severed parts | a copy of the segment at the moment of the hit (skin, earlier wounds, cut, bone), falls and disappears after N seconds, client only |
+| Entity Model Features models | the pack's cubes are mapped onto the profile's part through the pack's rest pose: holes, cuts and stumps land where they do on the vanilla model |
 
-**Не поддерживается:** Customizable Player Models, Figura и любые свои рендеры, которые не рисуют ванильные
-`ModelPart`: у таких моделей ран не видно (сервер их всё равно считает). Модели модов без профиля — без ран.
+**Not supported:** Customizable Player Models, Figura and any custom renderers that don't draw vanilla
+`ModelPart`s: such models show no wounds (the server still counts them). Models of mods without a profile — no
+wounds.
 
-### Где попал удар (главная инженерная проблема)
+### Where the hit landed (the main engineering problem)
 
-Ни пакет атаки, ни событие урона не содержат точки на анимированной руке — сервер анимацию не знает вообще.
+Neither the attack packet nor the damage event contains a point on the animated arm — the server knows nothing
+about animation.
 
-- **Стрелы, трезубцы:** луч по траектории снаряда (позиция и скорость в момент удара), через сетку вокселей.
-- **Ближний бой:** луч из глаз атакующего по взгляду (игрок) или к центру цели (моб), на дистанцию досягаемости;
-  если луч прошёл мимо модели (удар по хитбоксу) — берётся ближайшая к лучу часть.
-- **Остальное** (взрывы, падение, огонь): `otherSources: skip` (по умолчанию) или `coarse` — луч от источника, при
-  падении — в ноги.
+- **Arrows, tridents:** a ray along the projectile's path (position and velocity at impact), through the voxel grid.
+- **Melee:** a ray from the attacker's eyes along the view (player) or towards the target's center (mob), over the
+  reach distance; if the ray missed the model (a hit on the hitbox), the part nearest to the ray is taken.
+- **Everything else** (explosions, falling, fire): `otherSources: skip` (default) or `coarse` — a ray from the
+  source; for falls, into the legs.
 
-Точка ищется на позе покоя профиля, повёрнутой как сущность (`yBodyRot`, масштаб, наклон при плавании и полёте на
-элитрах). Это приближение: размах руки в анимации сервер не видит. Луч идёт по вокселям и останавливается на
-первом целом, поэтому повторный удар в то же место углубляет рану, а удар по уже отрубленному сегменту его не
-находит и второй раз не отрубает.
+The point is searched on the profile's rest pose, rotated like the entity (`yBodyRot`, scale, tilt when swimming
+and flying with elytra). It's an approximation: the server doesn't see the arm's swing in the animation. The ray
+walks the voxels and stops at the first intact one, so hitting the same spot again deepens the wound, and a hit on
+an already severed segment doesn't find it and doesn't sever it twice.
 
-**Попадание по модели.** На сервере с ChopChop прицел клиента находит тело и по модели, а не только по хитбоксу:
-вытянутые руки зомби торчат из его коробки, и теперь по ним можно попасть. Проверка — сразу после ванильного
-выбора цели, только если он не нашёл сущность, и только для тел в пределах досягаемости (дёшево). Удар идёт
-обычным пакетом: сервер принимает его, пока хитбокс цели в пределах досягаемости с ванильным запасом, а руку находит
-тем же лучом по позе покоя.
+**Hitting the model.** On a server with ChopChop the client's crosshair finds a body by its model too, not only by
+its hitbox: a zombie's outstretched arms stick out of its box, and now they can be hit. The check runs right after
+vanilla target picking, only if that found no entity, and only for bodies within reach (cheap). The hit goes as a
+normal packet: the server accepts it while the target's hitbox is within reach with the vanilla margin, and finds
+the arm with the same ray over the rest pose.
 
-**Анимированное попадание.** Клиент запоминает позу, в которой только что нарисовал каждое тело в пределах 8 блоков
-(матрица на часть — дёшево), и ищет воксель под прицелом на ней: машущая рука попадается там, где нарисована. Перед
-пакетом атаки клиент шлёт `C_AIM` (сущность, часть, воксель, направление удара и разреза). Сервер (Fabric и Paper)
-берёт его только для этой же цели и только в пределах 2 тиков, и проверяет (`AimCheck`): воксель существует и не
-вырезан, на позе покоя лежит в досягаемости (+1 блок на анимацию) и не дальше 0.9 блока от луча взгляда. Иначе —
-луч по позе покоя, как раньше. Читер может лишь выбрать другое место того же тела рядом с прицелом: ни урона, ни
-дальности, ни другой цели это не даёт — сам удар проверяет ваниль.
+**Animated hit.** The client remembers the pose in which it just drew each body within 8 blocks (a matrix per part
+— cheap) and searches for the voxel under the crosshair on it: a swinging arm is hit where it is drawn. Before the
+attack packet the client sends `C_AIM` (entity, part, voxel, hit and cut direction). The server (Fabric and Paper)
+takes it only for the same target and only within 2 ticks, and checks it (`AimCheck`): the voxel exists and isn't
+carved out, lies within reach on the rest pose (+1 block for animation), and no farther than 0.9 blocks from the
+view ray. Otherwise — a ray over the rest pose, as before. A cheater can only pick another spot of the same body
+near the crosshair: that gives no damage, no reach and no other target — vanilla checks the hit itself.
 
-### Отсечение
+### Severing
 
-Сегменты задаются строкой вокселей: удар ниже середины руки — по сегменту `lower` (отпадает кисть с предплечьем),
-выше — по `upper` (отпадает почти вся рука). Отрубленное = всё ниже строки разреза, поэтому вместе с верхним
-сегментом уходят и нижние. Сегмент копит урон × множитель оружия; когда накопилось `durability`, срабатывает с
-шансом `severChance` и только для одиночного удара сильнее `minSeverDamage` — не на каждом ударе. Отрубают
-только мечи и топоры (по умолчанию), голова — никогда (`heads: false`).
+Segments are set by a voxel row: a hit below the middle of the arm goes to the `lower` segment (the hand with the
+forearm falls off), above it to `upper` (almost the whole arm falls off). Severed = everything below the cut row,
+so the lower segments go with the upper one. A segment accumulates damage × weapon multiplier; when `durability` is
+reached, it triggers with chance `severChance` and only for a single hit stronger than `minSeverDamage` — not on
+every hit. Only swords and axes sever (by default), the head — never (`heads: false`).
 
-**Сила удара.** Сегмент копит урон × множитель оружия × `1 + (урон − minSeverDamage) × severHeavyBonus`, а шанс
-отсечения растёт на `severChancePerDamage` за каждую единицу урона выше `minSeverDamage` (до 0.95).
+**Hit strength.** A segment accumulates damage × weapon multiplier × `1 + (damage − minSeverDamage) × severHeavyBonus`,
+and the sever chance grows by `severChancePerDamage` for each point of damage above `minSeverDamage` (up to 0.95).
 
-**Добивающий удар.** Зомби умирает с 3–4 ударов, раньше, чем конечность «износится». Поэтому удар мечом или топором,
-который убил, отрубает то, куда попал, с шансом `lethalSeverChance` (0.6) независимо от прочности, голову — с шансом
-`lethalHeadChance` (0.45). Урон добивающего удара берётся полный, а не остаток здоровья. Тяжёлый удар по голове
-считается за `1 + урон / headHitDamage` ударов (8): топор с 9 урона — за два.
+**Finishing blow.** A zombie dies in 3–4 hits, before a limb "wears out". So a sword or axe hit that kills severs
+what it hit with chance `lethalSeverChance` (0.6) regardless of durability, the head with chance
+`lethalHeadChance` (0.45). The finishing blow's full damage is taken, not the remaining health. A heavy hit to the
+head counts as `1 + damage / headHitDamage` hits (8): an axe dealing 9 damage counts as two.
 
-**Заживление.** Игрок под Регенерацией раз в секунду заживает: закрывается `regenerationVoxels` (6) вокселей ран,
-отрастает `regenerationRows` (1) рядов отрубленного, сначала ноги, потом руки. Каждый уровень эффекта добавляет столько же.
-Золотое яблоко (Регенерация II на пару секунд) закрывает раны и возвращает часть конечности, зачарованное — почти всё
-тело. Голова не отрастает. Выключается `regeneration: false`. Новых пакетов нет: клиенты получают обычное состояние.
+**Healing.** A player under Regeneration heals once a second: `regenerationVoxels` (6) wound voxels close, and
+`regenerationRows` (1) rows of a severed part grow back, legs first, then arms. Each effect level adds as much again.
+A golden apple (Regeneration II for a couple of seconds) closes wounds and returns part of a limb; an enchanted one
+almost the whole body. The head doesn't grow back. Turned off with `regeneration: false`. No new packets: clients
+get the usual state.
 
-**Голова игрока.** Игрок теряет голову, только когда после удара у него осталось не больше `playerHeadHealth`
-(0.3) здоровья, или от убившего удара. Удары до этого считаются, но голова держится. 0 — выключено. Мобов не касается.
+**Player head.** A player loses their head only when they have no more than `playerHeadHealth` (0.3) of their
+health left after the hit, or from the killing blow. Hits before that count, but the head holds. 0 — off. Mobs are
+not affected.
 
-### Голова и ноги
+### Head and legs
 
-- **Голова** отлетает с трёх рубящих ударов (меч/топор) именно по голове — счётчик ударов в профиле (`hits: 3`),
-  без шанса и порога урона. Мобы смотрят туда, куда бьют, поэтому зомби с мечом рубит в голову, когда смотрит в глаза.
-- Без головы **игрок** стоит ещё `headlessPlayerSeconds` (2 с) без управления и падает замертво, **моб** бегает
-  вслепую `headlessSeconds` (3 с) и умирает. Убийство засчитывается тому, кто отрубил.
-- **Камера в голове**: у игрока, которому отрубили голову, камера летит в ней, голова кувыркается, подпрыгивает с
-  «чпоком», ложится ровно и поворачивается лицом к своему телу. Экран смерти ждёт `headCamSeconds` (5 с).
-  Голова в мире видна всем, из шеи бьёт фонтанчик крови, на теле — мясной обрубок с костью.
-- **Kill-cam** у того, кто отрубил голову: на `killCamSeconds` (2.5 с) камера плавно выходит из глаз, облетает
-  летящую голову (тело и сам игрок в кадре), не проходит сквозь стены и возвращается. Управление не отнимается,
-  двигается только камера. Сервер присылает id атакующего в событии отсечения.
-  Если рядом (`killCamThreatRadius`, 8 блоков) есть монстры, нацеленные на игрока: `killCamThreats: skip` — kill-cam
-  не включается (по умолчанию), `freeze` — они замирают на время камеры (Fabric: AI выключается и возвращается,
-  Paper: `setAware(false)`), `ignore` — включается всё равно.
-- **Порезы**: меч и топор режут полосу-шрам поперёк замаха (длина растёт с уроном), тупое и стрелы — круглые
-  выемки, теперь крупнее.
-- **Глубина и сторона**: топор рубит на `axeExtraDepth` (1) вокселя глубже меча. Рана углубляется только со стороны
-  удара и никогда не выходит на противоположную грань части: удар в грудь не открывает спину. Раньше части толщиной
-  4 вокселя пробивались насквозь повторными ударами — отсюда «бью спереди, а дыра на спине».
-- **Разоружение** (`disarmMobs`): моб, потерявший руку с предметом, теряет предмет (`disarmDrops` — выпадает на землю,
-  иначе исчезает, чтобы не фармить снаряжение). Скелет без руки с луком не стреляет и не поднимает лук обратно; моб без
-  обеих рук не атакует. Fabric: миксин на `doHurtTarget`/`wantsToPickUp`; Paper: отмена `EntityDamageByEntityEvent`,
-  `EntityShootBowEvent`, `EntityPickupItemEvent`. Игроков не касается.
-- **Трупы** (`corpseSeconds`, 18 с): умерший моб с профилем остаётся у клиентов с модом телом со всеми ранами —
-  заваливается от последнего удара (направление и случайность приходят с сервера одним сообщением `S_CORPSE`, у всех
-  клиентов одинаково), отскакивает. Первые 3 секунды тело просчитывается каждый тик: если под ним нет опоры, оно
-  падает, а если его середина (основной вес) висит над краем — сползает туда и падает. Потом засыпает и только дважды
-  в секунду проверяет блок под собой (сломали — падает); взрыв рядом подбрасывает его снова. Исчезает незаметно: когда
-  время вышло и игрок не смотрит (или далеко), или сразу при выгрузке чанка; уходит в землю, только если на него
-  смотрят втрое дольше срока. Сервер удаляет сущность как обычно, клиент держит её у
-  себя: без дымка смерти, прицел и толчки проходят сквозь тело. Одинаково на Fabric и Paper.
-  **Игроки** (`playerCorpses`): игрок возрождается под тем же id, поэтому его тело — копия вне мира: тот же профиль
-  (скин, слои одежды), броня и предметы в руках, все раны на момент смерти, отрубленная голова — тоже (тело лежит с
-  обрубком шеи, голова отдельно).
-  **Трупы можно резать дальше**: клик по лежащему телу (прицел ищет его по нарисованной позе, блок за ним не ломается)
-  уходит на сервер сообщением `C_CUT`. Сервер помнит каждое тело (копию ран на момент смерти, место, срок), проверяет
-  дистанцию, перезарядку (8 тиков) и что место на теле ещё есть, режет оружием в руке, и каждый удар считается
-  добивающим — конечности и голова отлетают охотно, падают кусками как в бою. Результат видят все с модом рядом.
-  Это только визуально: ни урона, ни дропа, ни kill-cam. Пока настоящий игрок лежит мёртвым, рисуется только копия; копия следует за ним
-  (отброс от удара) и забирает его последние раны (на Paper они приходят тиком позже смерти). Ник над телом не рисуется.
-- **Взрывы** вырывают куски крупнее и глубже удара: `explosionWoundDepth` (2), `explosionWoundScale` (1.6), до
-  `explosionCarvedShare` (0.6) части.
-- **Взрывы** (TNT, крипер, кровать): лучи от точки взрыва рвут сторону тела, обращённую к нему; выше
-  `explosionSeverDamage` конечности со стороны взрыва отрываются и улетают от тела, чем ближе — тем вероятнее и
-  тем больше отрывает; голову — только очень близкий взрыв.
-  Игрок, погибший от взрыва, теряет голову всегда (`explosionDeathTakesHead`): она улетает прочь от точки взрыва со
-  случайным отклонением, камера в ней, экран смерти ждёт (даже если пришёл раньше головы — взрыв убивает внутри урона).
-- **Обе ноги** (`legless`): `crawl` — игрок ползёт ванильной позой (низкий хитбокс, анимация ползания, видна всем
-  без мода); моб ложится на живот и (`leglessMobs: lie`, по умолчанию) лежит неподвижно с выключенным AI — не ходит,
-  не атакует, только головой следит за ближайшим игроком (Fabric: шаг AI пропускается миксином, в NBT ничего не
-  пишется; Paper: `setAware(false)`, возвращается при выгрузке, лечении и выключении плагина). `leglessMobs: crawl` —
-  ползёт за целью медленнее (`crawlSpeed`). Лежачему голову сносит один удар (`leglessHeadHits`). Попадания
-  считаются по лежащему телу;
-  `protect` — последнюю ногу не отрубить; `none` — ничего не происходит.
+- **The head** flies off after three chopping hits (sword/axe) to the head itself — a hit counter in the profile
+  (`hits: 3`), with no chance or damage threshold. Mobs look where they're hit, so a zombie with a sword chops into
+  the head when it looks you in the eyes.
+- Without a head a **player** stands for `headlessPlayerSeconds` (2 s) with no control and drops dead; a **mob**
+  runs around blindly for `headlessSeconds` (3 s) and dies. The kill is credited to whoever severed the head.
+- **Camera in the head**: a player whose head was cut off has the camera fly inside it; the head tumbles, bounces
+  with a "pop", lands upright and turns to face its body. The death screen waits `headCamSeconds` (5 s).
+  The head in the world is visible to everyone, a little fountain of blood spurts from the neck, and the body has
+  a meat stump with a bone.
+- **Kill-cam** for whoever severed the head: for `killCamSeconds` (2.5 s) the camera smoothly leaves the eyes,
+  circles the flying head (the body and the player themselves in frame), doesn't pass through walls, and returns.
+  Control isn't taken away, only the camera moves. The server sends the attacker's id in the sever event.
+  If there are monsters targeting the player nearby (`killCamThreatRadius`, 8 blocks): `killCamThreats: skip` — the
+  kill-cam doesn't start (default), `freeze` — they freeze for the camera's duration (Fabric: AI is turned off and
+  back on, Paper: `setAware(false)`), `ignore` — it starts anyway.
+- **Cuts**: a sword or axe cuts a scar strip across the swing (its length grows with damage); blunt weapons and
+  arrows make round dents, now bigger.
+- **Depth and side**: an axe cuts `axeExtraDepth` (1) voxel deeper than a sword. A wound deepens only from the side
+  of the hit and never comes out on the opposite face of the part: a hit to the chest doesn't open the back. Before,
+  parts 4 voxels thick got pierced through by repeated hits — hence "I hit the front, and the hole is in the back".
+- **Disarming** (`disarmMobs`): a mob that loses the arm holding an item loses the item (`disarmDrops` — it drops on
+  the ground, otherwise it vanishes, so gear can't be farmed). A skeleton without its bow arm doesn't shoot and
+  doesn't pick the bow back up; a mob without both arms doesn't attack. Fabric: mixins on
+  `doHurtTarget`/`wantsToPickUp`; Paper: cancelling `EntityDamageByEntityEvent`, `EntityShootBowEvent`,
+  `EntityPickupItemEvent`. Players are not affected.
+- **Corpses** (`corpseSeconds`, 18 s): a dead mob with a profile stays for clients with the mod as a body with all
+  its wounds — it topples from the last hit (direction and randomness come from the server in one `S_CORPSE`
+  message, the same for all clients) and bounces. For the first 3 seconds the body is simulated every tick: with no
+  support under it, it falls, and if its middle (the main weight) hangs over an edge, it slides there and falls.
+  Then it falls asleep and only checks the block under itself twice a second (broken — it falls); an explosion
+  nearby throws it again. It disappears unnoticed: when the time is up and the player isn't looking (or is far
+  away), or at once when the chunk unloads; it sinks into the ground only if it's been looked at for three times
+  the time limit. The server removes the entity as usual, the client keeps it: no death puff, and the crosshair and
+  pushes go through the body. The same on Fabric and Paper.
+  **Players** (`playerCorpses`): a player respawns under the same id, so their body is a copy outside the world: the
+  same profile (skin, clothing layers), armor and items in hand, all wounds at the moment of death, and a severed
+  head too (the body lies with a neck stump, the head separately).
+  **Corpses can be cut further**: a click on a lying body (the crosshair finds it by its drawn pose, the block behind
+  it isn't broken) goes to the server as a `C_CUT` message. The server remembers every body (a copy of its wounds at
+  death, place, time limit), checks distance, cooldown (8 ticks) and that there's still room on the body, cuts with
+  the weapon in hand, and every hit counts as a finishing blow — limbs and heads fly off readily and fall in pieces
+  as in combat. Everyone with the mod nearby sees the result. This is visual only: no damage, no drops, no kill-cam.
+  While the real player lies dead, only the copy is drawn; the copy follows them (knockback from the hit) and takes
+  their last wounds (on Paper they arrive a tick after death). No name tag is drawn over the body.
+- **Explosions** tear out pieces bigger and deeper than a hit: `explosionWoundDepth` (2), `explosionWoundScale`
+  (1.6), up to `explosionCarvedShare` (0.6) of a part.
+- **Explosions** (TNT, creeper, bed): rays from the blast point tear the side of the body facing it; above
+  `explosionSeverDamage`, limbs on the blast side are torn off and fly away from the body — the closer, the likelier
+  and the more is torn off; the head only by a very close blast.
+  A player killed by an explosion always loses their head (`explosionDeathTakesHead`): it flies away from the blast
+  point with a random deviation, the camera inside, and the death screen waits (even if it came before the head — the
+  explosion kills inside the damage).
+- **Both legs** (`legless`): `crawl` — the player crawls in the vanilla pose (low hitbox, crawling animation,
+  visible to everyone without the mod); a mob lies down on its belly and (`leglessMobs: lie`, default) lies still
+  with AI off — doesn't walk, doesn't attack, only follows the nearest player with its head (Fabric: the AI step is
+  skipped by a mixin, nothing is written to NBT; Paper: `setAware(false)`, restored on unload, healing and plugin
+  disable). `leglessMobs: crawl` — it crawls after its target more slowly (`crawlSpeed`). One hit takes the head of
+  a lying mob (`leglessHeadHits`). Hits are counted on the lying body;
+  `protect` — the last leg can't be severed; `none` — nothing happens.
 
-### Восстановление
+### Recovery
 
-- Раны игрока сбрасываются при респавне после смерти. Пока игрок мёртв — тело остаётся израненным.
-- Переподключение не лечит: сервер помнит раны по UUID, пока работает.
-- `persistPlayers` — раны игроков переживают рестарт (Fabric: `<мир>/chopchop-wounds.json`, Paper: PDC игрока).
-- Мобы: раны живут, пока моб загружен; выгрузка чанка или смена измерения — моб снова цел.
-- Отрубленные куски — косметика клиента: лежат `debrisSeconds` (18), исчезают, когда на них не смотрят или чанк
-  выгружен (растворяются за 2 с, только если на них смотрят втрое дольше срока). Как и тела, засыпают на земле,
-  падают, если блок под ними убрали, и разлетаются от взрыва рядом.
-- Мясо в ране темнее с глубиной: поверхность и два более тёмных оттенка, не больше.
-- **Скелет внутри** (`skeletonInside`): у игроков, зомби и пиглинов внутри лежат кости ванильного скелета — череп под
-  слоем мяса в голове, рёбра и позвоночник в груди, кости рук и ног. Глубокая рана показывает их с текстурой скелета
-  из текущего ресурспака; там, где у текстуры прозрачно (между рёбрами), — мясо. Череп «облезает» пятнами: примерно
-  четверть его вокселей всё равно мясо. Задаётся в профиле (`skeleton`: куб кости, куб текстуры, UV, `patchy`).
-  Из обрубка такой конечности торчит её настоящая кость скелета (столбик 2×2 с текстурой), а не мультяшная; мультяшная
-  осталась для тел без скелета внутри (свиньи). Кость на шее одна — в обрубке на теле: у тел со скелетом это его
-  позвоночник (средний столбик 2×2 кости, на которой сидела голова), у остальных мультяшная; у отлетевшей головы своей
-  кости нет. У лошадей, ослов и мулов внутри скелет лошади-скелета (`horse_skeleton.png`).
-- **Обмякшие тела**: у трупа суставы (голова, руки, ноги, у четвероногих — все четыре ноги) — пружины с затуханием.
-  Они обмякают в позу из сида (одинаковую у всех клиентов), а удар о землю, падение и взрыв их встряхивают.
-  Тело проверяется на блоки по всей длине и по ширине плеч; застрявшее (блок поставили в него, упало в щель)
-  выталкивается на свободное место рядом, а если места нет — приподнимается, опираясь на стену.
-  Игрок, наступивший на кусок, пинает его (`debrisKick`).
+- A player's wounds reset on respawn after death. While the player is dead, the body stays wounded.
+- Reconnecting doesn't heal: the server remembers wounds by UUID while it runs.
+- `persistPlayers` — player wounds survive a restart (Fabric: `<world>/chopchop-wounds.json`, Paper: the player's PDC).
+- Mobs: wounds live while the mob is loaded; a chunk unload or dimension change — the mob is whole again.
+- Severed pieces are client cosmetics: they lie for `debrisSeconds` (18) and disappear when nobody looks at them or
+  the chunk unloads (they fade out over 2 s only if they've been looked at for three times the time limit). Like
+  bodies, they fall asleep on the ground, fall if the block under them is removed, and scatter from an explosion
+  nearby.
+- Meat in a wound gets darker with depth: the surface and two darker shades, no more.
+- **Skeleton inside** (`skeletonInside`): players, zombies and piglins have the bones of the vanilla skeleton inside
+  — a skull under a layer of meat in the head, ribs and spine in the chest, arm and leg bones. A deep wound shows them
+  with the skeleton texture of the current resource pack; where the texture is transparent (between the ribs), there's
+  meat. The skull "peels" in patches: about a quarter of its voxels are meat anyway. Set in the profile (`skeleton`:
+  bone cube, texture cube, UV, `patchy`).
+  The stump of such a limb shows its real skeleton bone (a 2×2 textured column), not a cartoon one; the cartoon bone
+  remains for bodies without a skeleton inside (pigs). There is one bone at the neck — in the stump on the body: for
+  bodies with a skeleton it's the spine (the middle 2×2 column of the bone the head sat on), for the rest a cartoon
+  one; a flying head has no bone of its own. Horses, donkeys and mules have a skeleton horse's skeleton inside
+  (`horse_skeleton.png`).
+- **Limp bodies**: a corpse's joints (head, arms, legs, all four legs for quadrupeds) are damped springs. They go
+  limp into a pose from a seed (the same on all clients), and hitting the ground, falling and explosions shake them.
+  The body is checked against blocks along its whole length and shoulder width; a stuck one (a block placed into it,
+  fell into a gap) is pushed out to a free spot nearby, and if there's none, it's raised, leaning on the wall.
+  A player stepping on a piece kicks it (`debrisKick`).
 
-## API для других модов
+## API for other mods
 
-Свой мод боя (замахи, парирование) может сам отрубать нужную конечность в нужном месте и оставлять раны нужной
-формы: `ru.deelter.chopchop.api.ChopChopApi` (Fabric) и `ru.deelter.chopchop.paper.api.ChopChopApi` (Paper).
-Подробно, по-английски — [API.md](API.md).
+Your own combat mod (swings, parrying) can sever the right limb at the right place and leave wounds of the right
+shape: `ru.deelter.chopchop.api.ChopChopApi` (Fabric) and `ru.deelter.chopchop.paper.api.ChopChopApi` (Paper).
+Details — [API.md](API.md).
 
-## Настройки
+## Settings
 
-Сервер (`config/chopchop-server.json`, Paper — `plugins/ChopChop/config.yml`): шанс раны, радиус (база, на единицу
-урона, максимум), глубина, доля вырезанного, шанс и прочность отсечения, минимальный урон для отсечения, множители
-оружия (`sword`, `axe`, `trident`, `arrow`, `blunt`, `other`), `otherSources`, `persistPlayers`, профили для типов.
+Server (`config/chopchop-server.json`, Paper — `plugins/ChopChop/config.yml`): wound chance, radius (base, per point
+of damage, maximum), depth, carved share, sever chance and durability, minimum damage to sever, weapon multipliers
+(`sword`, `axe`, `trident`, `arrow`, `blunt`, `other`), `otherSources`, `persistPlayers`, profiles for types.
 
-Клиент (`config/chopchop-client.json` или экран Cloth Config): рисовать ли раны, частицы крови (по умолчанию выключены, с ними же фонтанчики из обрубков) и их количество, звуки и
-громкость, падающие куски и их время, кости, раны на своих руках, прятать предметы, дальность.
+Client (`config/chopchop-client.json` or the Cloth Config screen): whether to draw wounds, blood particles (off by default, and the fountains from stumps with them) and their amount, sounds and
+volume, falling pieces and their time, bones, wounds on your own arms, hiding items, distance.
 
-Paper: `/chopchop reload | stats | heal [игрок]` (право `chopchop.admin`), `/chopchop sever <игрок> <часть|legs> [0..1]` — отрубить часть или обе ноги, с автодополнением (право `chopchop.sever`, по умолчанию у операторов).
+Paper: `/chopchop reload | stats | heal [player]` (permission `chopchop.admin`), `/chopchop sever <player> <part|legs> [0..1]` — sever a part or both legs, with tab completion (permission `chopchop.sever`, operators by default).
 
-## Геймплейный режим (дизайн, не в MVP)
+## Gameplay mode (design, not in the MVP)
 
-Сейчас всё визуально. Предлагаемый опциональный режим и его цена:
+Everything is visual for now. A proposed optional mode and its cost:
 
-| Что | Как сделать | Цена |
+| What | How to do it | Cost |
 |---|---|---|
-| Нет руки — нельзя использовать предмет | серверная проверка в `ServerGamePacketListenerImpl` на use item / use item on / attack, по стороне: `mainArm` даёт правую/левую руку → main/offhand | средняя: много путей ввода, у каждого свой пакет |
-| Предмет выпадает один раз | при отсечении сервер выкидывает **выбранный слот хотбара** или offhand через `Inventory.removeItem` + `drop`, флаг «уже выронено» в состоянии части, никогда на клиенте | средняя; дубликаты исключает только серверная операция с проверкой, что стек ещё там |
-| Нельзя взять обратно | блок `setItemInHand`/pickup в слот отрубленной руки: смена слота хотбара, `F`-swap, клики в инвентаре (`AbstractContainerMenu.clicked` с SWAP/QUICK_MOVE/PICKUP), shift-клик, драг, пикап с земли | **высокая**: десяток путей, каждый — источник дюпа/рассинхрона |
-| Копать offhand-ом | ваниль не копает offhand-ом: скорость, прочность, чары, cooldown атаки, анимация — всё от main hand. Нужно подменять «главную руку» на сервере и клиенте | **очень высокая**, ломает совместимость; не рекомендую |
-| Ноги | замедление `MOVEMENT_SPEED` модификатором атрибута | низкая |
+| No arm — can't use an item | a server check in `ServerGamePacketListenerImpl` on use item / use item on / attack, by side: `mainArm` gives the right/left arm → main/offhand | medium: many input paths, each with its own packet |
+| The item drops once | on severing, the server throws out the **selected hotbar slot** or offhand via `Inventory.removeItem` + `drop`, with a "dropped already" flag in the part's state, never on the client | medium; only a server operation checking the stack is still there rules out duplicates |
+| Can't pick it back up | block `setItemInHand`/pickup into the severed hand's slot: hotbar slot change, `F` swap, inventory clicks (`AbstractContainerMenu.clicked` with SWAP/QUICK_MOVE/PICKUP), shift-click, drag, pickup from the ground | **high**: a dozen paths, each a source of dupes/desync |
+| Mining with the offhand | vanilla doesn't mine with the offhand: speed, durability, enchantments, attack cooldown, animation — all from the main hand. The "main hand" would have to be swapped on server and client | **very high**, breaks compatibility; not recommended |
+| Legs | slowness via a `MOVEMENT_SPEED` attribute modifier | low |
 
-Рекомендация: если делать, то режим «без рук нельзя **атаковать и использовать** этой рукой» + одно выпадение
-предмета при отсечении, без запретов на инвентарь и без копания offhand-ом. Смерть и респавн уже сбрасывают
-состояние; на переподключении сервер отдаёт то же состояние, вещи не трогает.
+Recommendation: if done at all, a "without an arm you can't **attack or use** with that arm" mode + a single item
+drop on severing, with no inventory restrictions and no offhand mining. Death and respawn already reset the state;
+on reconnect the server sends the same state and doesn't touch items.
 
-## Известные ограничения
+## Known limitations
 
-- Попадание в ближнем бою — по позе покоя профиля, а не по кадру анимации клиента.
-- Свои отрубленные конечности от первого лица не видно падающими (тело игрока в 1-м лице не рисуется).
-- Безголовый игрок 2 секунды не может ходить, но клик атаки/использования не заблокирован.
-- Paper: старый `config.yml` с явным `heads: false` остаётся как есть — новые ключи берутся из значений по умолчанию.
-- Предмет у глаза (подзорная труба) в отрубленной руке игрока рисуется — у `PlayerItemInHandLayer` свой путь.
-- Произвольные разрезы под любым углом — будущая работа; сейчас только заранее заданные строки разреза по оси y.
+- Melee hits use the profile's rest pose, not the client's animation frame.
+- You can't see your own severed limbs falling in first person (the player's body isn't drawn in 1st person).
+- A headless player can't walk for 2 seconds, but attack/use clicks aren't blocked.
+- Paper: an old `config.yml` with an explicit `heads: false` stays as it is — new keys take their default values.
+- An item at the eye (spyglass) in a player's severed hand is drawn — `PlayerItemInHandLayer` has its own path.
+- Arbitrary cuts at any angle are future work; for now only predefined cut rows along the y axis.

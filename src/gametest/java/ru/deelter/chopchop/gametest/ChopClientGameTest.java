@@ -162,6 +162,7 @@ public class ChopClientGameTest implements FabricClientGameTest {
 			killCam(context, world, base);
 			fatalities(context, world, base);
 			if (pack != null) packScene(context, world, base);
+			headsFall(context, world, base);
 			regrowth(context, world, base);
 			tnt(context, world, base);
 			blownUp(context, world, base);
@@ -517,6 +518,43 @@ public class ChopClientGameTest implements FabricClientGameTest {
 				java.util.Set.of(), 0, 10, true));
 		context.waitTicks(10);
 		context.takeScreenshot("chopchop-pack-close");
+	}
+
+	/**
+	 * Severed heads of mobs of every shape fall to the ground, none hangs in the air.
+	 */
+	private static void headsFall(ClientGameTestContext context, TestSingleplayerContext world, Vec3 base) {
+		context.runOnClient(client -> ru.deelter.chopchop.client.render.Debris.clear());
+		List<EntityType<?>> types = List.of(EntityTypes.ZOMBIE, EntityTypes.SKELETON, EntityTypes.PILLAGER, EntityTypes.VINDICATOR,
+				EntityTypes.EVOKER, EntityTypes.WITHER_SKELETON, EntityTypes.VILLAGER, EntityTypes.PIGLIN);
+		int[] ids = world.getServer().computeOnServer(server -> {
+			ServerPlayer player = player(server);
+			player.teleportTo(player.level(), base.x + 70 + types.size(), base.y, base.z - 5, java.util.Set.of(), 0, 10, true);
+			int[] out = new int[types.size()];
+			for (int i = 0; i < out.length; i++) out[i] = spawn(player.level(), types.get(i), base.add(70 + i * 2, 0, 1));
+			return out;
+		});
+		context.waitTicks(10);
+		world.getServer().runOnServer(server -> {
+			for (int id : ids) {
+				if (player(server).level().getEntity(id) instanceof LivingEntity e) ru.deelter.chopchop.api.ChopChopApi.sever(e, "head", 0, null, false);
+			}
+		});
+		context.waitTicks(80);
+		context.takeScreenshot("chopchop-heads-fall");
+		String high = context.computeOnClient(client -> {
+			StringBuilder out = new StringBuilder();
+			for (var c : ru.deelter.chopchop.client.render.Debris.chunks()) {
+				if (!c.isHead()) continue;
+				float y = c.position(1).y;
+				out.append(String.format(java.util.Locale.ROOT, "%.2f(%.2f) ", y - base.y, c.size()));
+			}
+			return out.toString();
+		});
+		ru.deelter.chopchop.ChopChop.LOG.info("[heads] {}", high);
+		for (String s : high.trim().split(" ")) {
+			if (!s.isEmpty() && Float.parseFloat(s.substring(0, s.indexOf('('))) > 0.7F) throw new AssertionError("A severed head hangs in the air: " + high);
+		}
 	}
 
 	/**

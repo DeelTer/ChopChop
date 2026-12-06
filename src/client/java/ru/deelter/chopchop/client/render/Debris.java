@@ -196,6 +196,8 @@ public final class Debris {
 			boolean split = column >= 0;
 			VoxelMask mask = split ? (x, y, z) -> x >= column || before.gone(x, y, z) : (x, y, z) -> y < cut || before.gone(x, y, z);
 			List<Piece> pieces = new ArrayList<>();
+			// the frame of the part itself: the cubes of a resource pack may sit in parts of their own, moved
+			Matrix4f frame = null;
 			List<String> names = new ArrayList<>();
 			names.add(part.getName());
 			names.addAll(part.getOverlays());
@@ -206,6 +208,7 @@ public final class Debris {
 				stack.last().set(pose);
 				for (ModelPart p : path) p.translateAndRotate(stack);
 				Matrix4f world = new Matrix4f().translation((float) camera[0], (float) camera[1], (float) camera[2]).mul(stack.last().pose());
+				if (frame == null) frame = world;
 				for (ModelPart.Cube cube : ((ModelPartAccessor) (Object) path.getLast()).chopchop$cubes()) {
 					Bindings.Binding binding = Bindings.of(cube);
 					if (binding != null) pieces.add(new Piece(cube, binding, world));
@@ -226,11 +229,11 @@ public final class Debris {
 			if (pieces.isEmpty()) continue;
 			Piece first = pieces.getFirst();
 			VoxelMesher.Grid grid = VoxelMesher.Grid.of(first.cube(), first.binding(), part);
-			Vector3f center = first.world().transformPosition(new Vector3f(
+			Vector3f center = frame.transformPosition(new Vector3f(
 					(grid.ox() + grid.sx() * (split ? column / 2F : grid.gx() / 2F)) / 16F,
 					(grid.oy() + grid.sy() * (split ? grid.gy() / 2F : (cut + grid.gy()) / 2F)) / 16F,
 					(grid.oz() + grid.sz() * grid.gz() / 2F) / 16F));
-			float size = first.world().getScale(new Vector3f()).x * Math.max(grid.sx() * grid.gx(), grid.sz() * grid.gz()) / 16F;
+			float size = frame.getScale(new Vector3f()).x * Math.max(grid.sx() * grid.gx(), grid.sz() * grid.gz()) / 16F;
 			// the oldest piece goes first, never a head with a camera in it
 			if (CHUNKS.size() >= ClientConfig.get().getMaxDebris()) {
 				for (Iterator<Chunk> it = CHUNKS.iterator(); it.hasNext(); ) {
@@ -474,6 +477,13 @@ public final class Debris {
 				stack.popPose();
 			}
 		}
+	}
+
+	/**
+	 * The pieces flying or lying about, oldest first.
+	 */
+	public static List<Chunk> chunks() {
+		return java.util.Collections.unmodifiableList(CHUNKS);
 	}
 
 	public static int size() {
